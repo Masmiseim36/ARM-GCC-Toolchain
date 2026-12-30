@@ -17,6 +17,8 @@ GDB, QEMU and newlib-nano are disabled. Default: Linux and Windows hosts.
 Options (forwarded to build.sh):
   --linux-only       Linux-hosted toolchain only
   --windows-only     Windows/MinGW only (needs a completed Linux build)
+  --hosts LIST       Comma-separated: linux-x64, windows-x64, linux-arm64,
+                     windows-arm64
   --quick            Single-multilib smoke build under quick-<arch>/
   --debug            Debug host/target options (implies --no-strip)
   --no-strip         Keep symbols in host executables
@@ -33,6 +35,7 @@ Examples:
   ./build-gcc-binutils.sh --linux-only
   ./build-gcc-binutils.sh --windows-only
   ./build-gcc-binutils.sh --quick --linux-only
+  ./build-gcc-binutils.sh --hosts linux-x64,linux-arm64
   ./build-gcc-binutils.sh --no-package
 EOF
 }
@@ -63,7 +66,15 @@ while [[ $# -gt 0 ]]; do
 			forward+=(--tag "$2")
 			shift
 			;;
-		--tag=*)
+		--hosts)
+			if [[ $# -lt 2 ]]; then
+				echo "error: --hosts needs a value" >&2
+				exit 1
+			fi
+			forward+=(--hosts "$2")
+			shift
+			;;
+		--tag=*|--hosts=*)
 			forward+=("$1")
 			;;
 		--)

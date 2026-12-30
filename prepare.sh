@@ -4,6 +4,34 @@
 # packages") plus what build.sh additionally needs.
 set -euo pipefail
 
+usage() {
+	cat <<EOF
+Usage: $(basename "$0") [--linux-arm64]
+
+  --linux-arm64  Also install the aarch64-linux-gnu cross compiler needed for
+                 "build.sh --hosts ...,linux-arm64". On Debian/Ubuntu it conflicts
+                 with gcc-multilib, which is then left out (and removed by apt if
+                 it is installed).
+EOF
+}
+
+linux_arm64=0
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+	--linux-arm64) linux_arm64=1 ;;
+	-h | --help)
+		usage
+		exit 0
+		;;
+	*)
+		echo "error: unknown argument: $1" >&2
+		usage >&2
+		exit 1
+		;;
+	esac
+	shift
+done
+
 #git submodule update --init --recursive
 
 # Distribution id: /etc/os-release is always present on systemd distros, while
@@ -224,6 +252,16 @@ manjaro_aur_packages=(
 	shtool
 	ruby-nokogiri
 )
+
+if [[ $linux_arm64 -eq 1 ]]; then
+	# gcc-multilib and the aarch64 cross compiler conflict on Debian/Ubuntu.
+	declare -a kept_packages=()
+	for pkg in "${ubuntu_packages[@]}"; do
+		[[ $pkg == gcc-multilib ]] || kept_packages+=("$pkg")
+	done
+	ubuntu_packages=("${kept_packages[@]}" gcc-aarch64-linux-gnu g++-aarch64-linux-gnu)
+	manjaro_packages+=(aarch64-linux-gnu-gcc)
+fi
 
 if [[ $EUID -ne 0 ]] && ! command -v sudo >/dev/null 2>&1; then
 	echo "error: need root privileges or sudo to install packages" >&2

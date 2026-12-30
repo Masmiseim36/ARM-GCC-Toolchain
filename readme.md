@@ -105,7 +105,9 @@ Notes:
 
 - A Linux host or **WSL2** (Ubuntu recommended; Manjaro is supported by `prepare.sh`)
 - Prefer building on a **native Linux filesystem** (not under `/mnt/c/...` — builds there are slow and fragile due to CRLF/`PATH` issues)
-- For Windows-hosted toolchains: MinGW-w64 with the **POSIX** thread model. `build.sh` selects this automatically: on Debian/Ubuntu it overlays the `*-posix` alternatives (the default `*-win32` ones break the MinGW GDB build), on Arch/Manjaro it uses `x86_64-w64-mingw32-gcc`, which already uses POSIX threads.
+- For the Linux ARM64 host: an x86_64 build machine with the `aarch64-linux-gnu` cross compiler (`./prepare.sh --linux-arm64`). On Debian/Ubuntu that package conflicts with `gcc-multilib`, so apt removes `gcc-multilib` when it is installed
+- For the Windows ARM64 host: an x86_64 build machine and [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) (`llvm-mingw-*-ucrt-ubuntu-*-x86_64.tar.xz`). Linux distributions do not package a MinGW compiler for ARM64, so `prepare.sh` cannot install it: unpack the archive below the Linux home directory and append its `bin/` to `PATH` before calling `build.sh` (append, not prepend: it also contains an `x86_64-w64-mingw32-gcc`, which must not hide the regular MinGW compiler)
+- For Windows x64 toolchains: MinGW-w64 with the **POSIX** thread model. `build.sh` selects this automatically: on Debian/Ubuntu it overlays the `*-posix` alternatives (the default `*-win32` ones break the MinGW GDB build), on Arch/Manjaro it uses `x86_64-w64-mingw32-gcc`, which already uses POSIX threads.
 
 ## Quick start
 
@@ -151,6 +153,7 @@ Sets up the build environment:
 
 ```bash
 ./prepare.sh
+./prepare.sh --linux-arm64   # plus the aarch64-linux-gnu cross compiler
 ```
 
 ### `build.sh`
@@ -160,6 +163,10 @@ Builds the **arm-none-eabi** toolchain following the Arm instructions in `src/gn
 1. **Linux x64** host → output under `build-arm-none-eabi/`
 2. **Windows x64** (MinGW `x86_64-w64-mingw32`, POSIX threads) → `build-mingw-arm-none-eabi/`  
    (requires a successful Linux build under `build-arm-none-eabi/install`; includes Newlib integration)
+3. **Linux ARM64** (`aarch64-linux-gnu`), only with `--hosts` → `build-linux-arm64-arm-none-eabi/`  
+   (requires a successful Linux x64 build as well)
+4. **Windows ARM64** (llvm-mingw `aarch64-w64-mingw32`), only with `--hosts` → `build-mingw-arm64-arm-none-eabi/`  
+   (requires a successful Linux x64 build as well)
 
 Behaviour worth knowing:
 
@@ -168,16 +175,19 @@ Behaviour worth knowing:
 - MinGW builds use the **POSIX** MinGW compilers: a temporary PATH overlay for the Debian/Ubuntu `*-posix` alternatives, or the default compiler when it already uses POSIX threads (Arch/Manjaro)
 - Before Linux/MinGW host-tool stages **and before the Newlib pass**, in-tree `src/zstd/lib` artifacts are cleaned (Arm builds zstd in-source; the Newlib pass bootstraps a native toolchain, so a leftover MinGW archive would break it — and leftover Linux archives break `mingw-ar`)
 - The Newlib pass runs only for stages that actually build the toolchain (`start`, `clean`, `gcc1`, `gcc2`, `gcc2-nano`, `newlib`, `newlib-nano`). `build-newlib-for-mingw-toolchain.sh` has no stage interface, so `./build.sh check` no longer triggers a full extra toolchain build
-- Host executables are **stripped** after the build, for both hosts (`strip --strip-unneeded`, `x86_64-w64-mingw32-strip` for the Windows tree). Arm's scripts only strip the *target* libraries, so without this `cc1`, `ld`, `as`, `gdb` etc. keep debug sections and the symbol table (about 25 % of their size). Only `bin/`, `libexec/` and `arm-none-eabi/bin/` are touched, never the ARM libraries. Arm creates the `--package` tarball before this step, so `build.sh` recreates `bin-tar/arm-none-eabi-tools.tar.xz` from the stripped tree (for the MinGW host that also adds the files from the separate Newlib pass). `--no-strip` and `--debug` skip all of this
+- Host executables are **stripped** after the build, for both hosts (`strip --strip-unneeded`, `x86_64-w64-mingw32-strip` for the Windows tree). Arm's scripts only strip the *target* libraries, so without this `cc1`, `ld`, `as`, `gdb` etc. keep debug sections and the symbol table (about 25 % of their size). Only `bin/`, `libexec/` and `arm-none-eabi/bin/` are touched, never the ARM libraries. Arm creates the `--package` tarball before this step, so `build.sh` recreates `bin-tar/arm-none-eabi-tools.tar.xz` from the stripped tree. `--no-strip` and `--debug` skip this
+- The **Windows x64** tree needs two more steps, which also run with `--no-strip` and `--debug`: the separate Newlib pass copies ARM libraries with debug sections into the tree after Arm's own strip step, so `build.sh` strips them again (not with `--quick`), and it deletes the Linux programs that Arm's `gcc1` stage installs next to the `.exe` files. The tarball is recreated after that
 - **Linker defaults:** since 2.39 GNU ld warns about input objects without `.note.GNU-stack` ("implies executable stack") and about `LOAD` segments with RWX permissions. Both fire for ordinary bare-metal links, so `build.sh` configures Binutils with `--disable-warn-execstack --disable-warn-rwx-segments` (the same defaults the CrossWorks `ld`, also 2.45.1, reports in `--help`). `--ld-warnings` keeps the stock defaults. The switches can still be set per link with `--warn-execstack` / `--warn-rwx-segments`
 - **Version label:** `build.sh` passes `--tag` (default `ARM-GCC-Toolchain-<git describe>`, override with `--tag NAME`, one word). Without it Arm's `determine_version` only reads the git hash when `<src>/.git` is a *directory*; for a submodule it is a file and the label degrades to the directory name minus its first dash-part, which gave `GNU ld (gdb)` for `src/binutils-gdb`. Do not reuse Arm's own release tags
 - Both settings are applied at **configure** time. Arm's `do_config` skips configure when `obj/<component>/Makefile` exists, so an existing tree must be rebuilt (e.g. remove `obj/binutils`, or use a fresh build dir) before they take effect
 - `--no-package` passes Arm's `--no-package` after `--release --package`, so no `bin-tar/*.tar.xz` is created. Arm's `perms` stage (removal of debug sections from the ARM target libraries, plus a `chmod`) only runs together with the tarball, so `build.sh` performs that step itself afterwards (Linux tree, and the Windows tree including the Newlib files from the separate pass). Not applied with `--quick`, which never packages or strips target libraries
 - `--quick` builds into `quick-<arch>/` instead of the release trees: Arm's `do_config` skips configure when `obj/<component>/Makefile` exists, so sharing a build dir would silently reuse the release configuration (and vice versa)
 - Before MinGW `gcc2`, `build.sh` forces a clean `obj/gcc2` when needed: Arm’s `do_config` skips configure if `Makefile` exists, so a broken `auto-host.h` (missing `SIZEOF_INT`) would otherwise persist across `./build.sh` / `--windows-only` retries
-- MinGW **host** tools are linked fully statically, so the `.exe` files are standalone (no `libwinpthread-1.dll`, `libgcc_s_seh-1.dll` or `libstdc++-6.dll` next to them). This is done with `LDFLAGS=-static` via `--config-flags-host-tools`, which reaches the MinGW-hosted components only — `gcc1` is still a native Linux build in the Canadian cross, and `LDFLAGS_FOR_BUILD` does not inherit `LDFLAGS` when `build != host`.
+- MinGW **host** tools are linked fully statically, so the `.exe` files are standalone (no `libwinpthread-1.dll`, `libgcc_s_seh-1.dll` or `libstdc++-6.dll` next to them). This is done with `LDFLAGS=--static` via `--config-flags-host-tools`, which reaches the MinGW-hosted components only — `gcc1` is still a native Linux build in the Canadian cross, and `LDFLAGS_FOR_BUILD` does not inherit `LDFLAGS` when `build != host`.
   `-static-libgcc -static-libstdc++` alone is **not** enough (static libstdc++ still pulls pthread symbols out of the winpthread *import* library), and `-Wl,-Bstatic,-lpthread,-lwinpthread,-Bdynamic` in `CFLAGS` does not help either: `CFLAGS` land before the objects on the link line, so nothing is resolved there, and the trailing `-Bdynamic` switches the linker back to dynamic mode
 - **Binutils** (`ld.exe`, `as.exe`, `objdump.exe`, …) gets `LDFLAGS=-Wl,-static` instead, via `--config-flags-binutils` (it is appended after the host-tools flags, so it wins for that configure only). Binutils programs are linked through libtool, which silently drops a plain `-static`; the result still imports `libwinpthread-1.dll`. `-Wl,-static` is handed to the linker unchanged. Binutils is C only, so the driver-level libgcc/libstdc++ handling that needs `-static` for GCC/GDB is irrelevant there
+- **Linux ARM64** is a Canadian cross like the Windows build, but Arm's script honours `--host` for MinGW only. `build.sh` therefore passes `--build`/`--host` via `--config-flags-host-tools` and runs the stages one by one, without `gcc1` and Newlib. The ARM target libraries (Newlib, newlib-nano, libgcc, libstdc++) do not depend on the host and are copied from the Linux x64 tree. GDB has no Python support in this build; its TUI uses a static ncurses built from `src/ncurses`. The binaries need the glibc version of the cross compiler's sysroot or newer
+- **Windows ARM64** also takes the ARM target libraries from the Linux x64 tree. GCC has no host configuration for Windows on ARM64; [`patches/gcc-windows-arm64-host.patch`](patches/gcc-windows-arm64-host.patch) adds it. `build.sh` does not touch `src/gcc` for this: it creates `src-patched/` in the build dir, which consists of symlinks to `src/` and patched copies of the affected files. The `rowley/*` sources already contain part of this support and get [`patches/gcc-windows-arm64-host-rowley.patch`](patches/gcc-windows-arm64-host-rowley.patch) instead; `build.sh` selects the patch automatically. The patches fit GCC 13.3 and later. If the patch does not apply, the windows-arm64 build stops before compiling anything
 - After the MinGW build, `build.sh` runs `x86_64-w64-mingw32-objdump -p` over the installed `.exe`/`.dll` files and warns if anything imports a non-system DLL
 - CRLF rewriting covers the few driver scripts in `src/gnu-devtools-for-arm` **always** (they are executed directly, and the parent [`.gitattributes`](.gitattributes) does not reach into a submodule), the large host-library trees **only** on a Windows mount (`/mnt/...`)
 - If `build.sh` aborts, an `ERR` trap reports the failing line and command on the console and appends it to `build.log`, so a crash cannot disappear silently between `tee` and the shell exiting
@@ -188,6 +198,8 @@ All console output (this script and every invoked tool) is also written to **`bu
 ./build.sh                  # Linux and Windows hosts
 ./build.sh --linux-only     # Linux host only
 ./build.sh --windows-only   # MinGW only (needs a Linux build)
+./build.sh --hosts linux-x64,windows-x64,linux-arm64,windows-arm64   # all supported hosts
+./build.sh --hosts linux-arm64    # ARM64 only (needs a Linux x64 build)
 ./build.sh --quick --linux-only   # faster smoke test (single multilib, quick-<arch>/)
 ./build.sh --debug          # pass debug options through to the Arm scripts (implies --no-strip)
 ./build.sh --no-strip       # keep debug info and symbols in the host executables
@@ -200,12 +212,20 @@ An optional final argument selects an Arm build stage (default: `start`).
 
 ### `build-gcc-binutils.sh`
 
-Convenience wrapper around `./build.sh --gcc-binutils`. Builds **Binutils** and **GCC** for Linux and/or Windows hosts; still builds **Newlib** (required for `gcc2` / libgcc / libstdc++), but skips GDB, QEMU and newlib-nano. Forwards the usual host / packaging options (`--linux-only`, `--windows-only`, `--quick`, …).
+Convenience wrapper around `./build.sh --gcc-binutils`. Builds **Binutils** and **GCC** for Linux and/or Windows hosts; still builds **Newlib** (required for `gcc2` / libgcc / libstdc++), but skips GDB, QEMU and newlib-nano. Forwards the usual host / packaging options (`--linux-only`, `--windows-only`, `--hosts`, `--quick`, …).
 
 ```bash
 ./build-gcc-binutils.sh
 ./build-gcc-binutils.sh --linux-only
 ./build-gcc-binutils.sh --windows-only
+```
+
+### `build-gcc-binutils-all.sh`
+
+Calls `build-gcc-binutils.sh` for all four hosts (Linux x64, Windows x64, Linux ARM64, Windows ARM64). `--llvm-mingw DIR` names the unpacked llvm-mingw release, so `PATH` does not have to be changed; all other options are forwarded.
+
+```bash
+./build-gcc-binutils-all.sh --llvm-mingw ~/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64
 ```
 
 ### `ensure-executables.sh`
@@ -234,10 +254,15 @@ Details, supported targets, and testing: [`src/gnu-devtools-for-arm/README.md`](
 .
 ├── prepare.sh
 ├── build.sh
+├── build-gcc-binutils.sh
+├── build-gcc-binutils-all.sh
 ├── ensure-executables.sh
 ├── build.log                 # after a build run
 ├── build-arm-none-eabi/      # Linux-hosted toolchain
 ├── build-mingw-arm-none-eabi/
+├── build-linux-arm64-arm-none-eabi/   # only with --hosts ...,linux-arm64
+├── build-mingw-arm64-arm-none-eabi/   # only with --hosts ...,windows-arm64
+├── patches/                  # applied by build.sh, see "Windows ARM64"
 ├── build-newlib-arm-none-eabi/   # Newlib bootstrap pass for the MinGW host
 ├── quick-<arch>/             # --quick builds only
 └── src/

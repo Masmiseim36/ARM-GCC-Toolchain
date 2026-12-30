@@ -7,6 +7,9 @@
 *.bashrc  text eol=lf
 *.profile text eol=lf
 
+# Patches must keep the line endings of the sources they apply to
+*.patch   text eol=lf
+
 # Autoconf / Automake / Libtool helpers (often executed without a .sh suffix)
 configure    text eol=lf
 config.guess text eol=lf

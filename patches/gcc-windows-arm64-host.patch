@@ -1,0 +1,84 @@
+Support aarch64-w64-mingw32 (Windows on ARM64) as a host for GCC.
+
+GCC knows aarch64-*-mingw* as a target, but config.host has no entry for it as
+a host: the build would get no .exe suffix, no Windows PCH hooks and the wrong
+name for the LTO plugin.  The files below config/i386 used for MinGW hosts only
+contain Windows API code, nothing specific to x86, and are shared.
+
+fixincludes has to be built as two programs, because Windows has no fork(); its
+host list only names x86 as well.
+
+The UTF-8 manifest needs its own makefile fragment: the x86 one merges two
+object files with "ld -r", which lld (llvm-mingw) does not support for COFF.
+
+Applied by build.sh for the windows-arm64 host only, to a copy of the affected
+files; src/gcc itself is not modified.
+
+--- a/fixincludes/configure
++++ b/fixincludes/configure
+@@ -4820,6 +4820,7 @@
+ 	i?86-*-msdosdjgpp* | \
+ 	i?86-*-mingw32* | \
+ 	x86_64-*-mingw32* | \
++	aarch64-*-mingw32* | \
+ 	*-*-beos* | \
+         *-*-*vms*)
+ 		TARGET=twoprocess
+--- a/fixincludes/configure.ac
++++ b/fixincludes/configure.ac
+@@ -52,6 +52,7 @@
+ 	i?86-*-msdosdjgpp* | \
+ 	i?86-*-mingw32* | \
+ 	x86_64-*-mingw32* | \
++	aarch64-*-mingw32* | \
+ 	*-*-beos* | \
+         *-*-*vms*)
+ 		TARGET=twoprocess
+--- a/gcc/config.host
++++ b/gcc/config.host
+@@ -230,7 +230,18 @@
+     host_exeext=.exe
+     host_lto_plugin_soname=cyglto_plugin.dll
+     ;;
+-  i[34567]86-*-mingw32* | x86_64-*-mingw*)
++  i[34567]86-*-mingw32* | x86_64-*-mingw* | aarch64-*-mingw*)
++    case ${host} in
++      aarch64-*-*)
++	# lld cannot do "ld -r" for COFF, which i386/x-mingw32-utf8 needs.
++	# host_xmake_mingw is empty with --disable-win32-utf8-manifest.
++	# The fragment links the resource directly, not via libbackend.a.
++	if test -n "${host_xmake_mingw}"; then
++	  host_xmake_mingw=aarch64/x-mingw32-utf8
++	  host_extra_objs_mingw=
++	fi
++	;;
++    esac
+     host_xm_file=i386/xm-mingw32.h
+     host_xmake_file="${host_xmake_file} ${host_xmake_mingw} i386/x-mingw32"
+     host_extra_gcc_objs="${host_extra_gcc_objs} ${host_extra_gcc_objs_mingw} driver-mingw32.o"
+@@ -239,7 +250,7 @@
+     out_host_hook_obj=host-mingw32.o
+     host_lto_plugin_soname=liblto_plugin.dll
+     case ${host} in
+-      x86_64-*-*)
++      x86_64-*-* | aarch64-*-*)
+         use_long_long_for_widest_fast_int=yes
+         ;;
+     esac
+--- /dev/null
++++ b/gcc/config/aarch64/x-mingw32-utf8
+@@ -0,0 +1,14 @@
++# For Windows hosts on ARM64, embed a manifest that sets the active code page
++# of the driver and compiler proper processes to utf8.
++# Counterpart of config/i386/x-mingw32-utf8 without "ld -r".
++
++# Linked into the driver via host_extra_gcc_objs in config.host.
++utf8rc-mingw32.o : $(srcdir)/config/i386/utf8-mingw32.rc \
++  $(srcdir)/config/i386/winnt-utf8.manifest
++	$(WINDRES) $< $@
++
++# Link the resource object directly into the compilers.  Inside libbackend.a it
++# would be dropped, because it defines no symbol that anything refers to.
++$(COMPILERS) : utf8rc-mingw32.o
++$(COMPILERS) : override LDFLAGS += utf8rc-mingw32.o
++

@@ -1,0 +1,56 @@
+Complete the support for aarch64-w64-mingw32 as a host in Rowley's GCC.
+
+The Rowley (CrossWorks) sources already list aarch64-*-mingw* in config.host and
+fixincludes, so gcc-windows-arm64-host.patch does not apply to them.  They still
+use the x86 makefile fragment for the UTF-8 manifest, which merges two object
+files with "ld -r"; lld (llvm-mingw) does not support that for COFF.
+
+Applied by build.sh for the windows-arm64 host only, to a copy of the affected
+files; src/gcc itself is not modified.
+
+--- a/gcc/config.host
++++ b/gcc/config.host
+@@ -231,6 +231,17 @@
+     host_lto_plugin_soname=cyglto_plugin.dll
+     ;;
+   i[34567]86-*-mingw32* | x86_64-*-mingw* | aarch64-*-mingw*)
++    case ${host} in
++      aarch64-*-*)
++	# lld cannot do "ld -r" for COFF, which i386/x-mingw32-utf8 needs.
++	# host_xmake_mingw is empty with --disable-win32-utf8-manifest.
++	# The fragment links the resource directly, not via libbackend.a.
++	if test -n "${host_xmake_mingw}"; then
++	  host_xmake_mingw=aarch64/x-mingw32-utf8
++	  host_extra_objs_mingw=
++	fi
++	;;
++    esac
+     host_xm_file=i386/xm-mingw32.h
+     host_xmake_file="${host_xmake_file} ${host_xmake_mingw} i386/x-mingw32"
+     host_extra_gcc_objs="${host_extra_gcc_objs} ${host_extra_gcc_objs_mingw} driver-mingw32.o"
+@@ -239,7 +250,7 @@
+     out_host_hook_obj=host-mingw32.o
+     host_lto_plugin_soname=liblto_plugin.dll
+     case ${host} in
+-      x86_64-*-*)
++      x86_64-*-* | aarch64-*-*)
+         use_long_long_for_widest_fast_int=yes
+         ;;
+     esac
+--- /dev/null
++++ b/gcc/config/aarch64/x-mingw32-utf8
+@@ -0,0 +1,14 @@
++# For Windows hosts on ARM64, embed a manifest that sets the active code page
++# of the driver and compiler proper processes to utf8.
++# Counterpart of config/i386/x-mingw32-utf8 without "ld -r".
++
++# Linked into the driver via host_extra_gcc_objs in config.host.
++utf8rc-mingw32.o : $(srcdir)/config/i386/utf8-mingw32.rc \
++  $(srcdir)/config/i386/winnt-utf8.manifest
++	$(WINDRES) $< $@
++
++# Link the resource object directly into the compilers.  Inside libbackend.a it
++# would be dropped, because it defines no symbol that anything refers to.
++$(COMPILERS) : utf8rc-mingw32.o
++$(COMPILERS) : override LDFLAGS += utf8rc-mingw32.o
++
