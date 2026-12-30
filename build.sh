@@ -57,6 +57,7 @@ enable_log=1
 do_strip=1
 do_package=1
 ld_warnings=0
+gcc_binutils=0
 tag=""
 mingw_not_standalone=0
 debug_flags=()
@@ -109,6 +110,10 @@ Options:
   --no-package       Do not create the bin-tar/*.tar.xz tarballs. Arm ties the
                      removal of debug sections from the target libraries to
                      packaging, so build.sh does that step itself instead
+  --gcc-binutils     Skip GDB, QEMU and newlib-nano. Still builds Newlib (needed
+                     for a usable gcc2) plus Binutils and GCC for $TARGET.
+                     Used by build-gcc-binutils.sh; may be combined with the
+                     other host / packaging options above
   --no-log           Do not write output to $LOGFILE (console only)
   -h, --help         Show this help
 
@@ -121,6 +126,7 @@ Examples:
   ./build.sh --linux-only
   ./build.sh --quick --linux-only
   ./build.sh --windows-only
+  ./build.sh --gcc-binutils
   ./build.sh --no-log --windows-only
 EOF
 }
@@ -153,6 +159,9 @@ while [[ $# -gt 0 ]]; do
 			;;
 		--no-package)
 			do_package=0
+			;;
+		--gcc-binutils)
+			gcc_binutils=1
 			;;
 		--ld-warnings)
 			ld_warnings=1
@@ -460,12 +469,24 @@ if [[ $quick -eq 1 ]]; then
 		--config-flags-gcc=--with-arch="$QUICK_ARCH"
 		--config-flags-gcc=--disable-multilib
 	)
+elif [[ $gcc_binutils -eq 1 ]]; then
+	# Binutils + GCC (+ Newlib for libgcc/libstdc++). No GDB, QEMU, newlib-nano.
+	linux_bottom=(--release --package --disable-gdb --disable-qemu --disable-newlib-nano)
+	mingw_bottom=(--release --package --disable-gdb --disable-qemu --disable-newlib-nano)
+	newlib_bottom=(--config-flags-gcc=--with-multilib-list=aprofile,rmprofile)
 else
 	# README release-mode invocation for x86_64 Linux host / arm-none-eabi
 	linux_bottom=(--release --package --enable-newlib-nano --enable-gdb-with-python=yes)
 	# Windows hosts: no gdb-with-python (portability note in README)
 	mingw_bottom=(--release --package --enable-newlib-nano)
 	newlib_bottom=(--enable-newlib-nano --config-flags-gcc=--with-multilib-list=aprofile,rmprofile)
+fi
+
+# --quick and --gcc-binutils can be combined: keep the single-multilib bottoms
+# above, then drop GDB / QEMU / nano on top.
+if [[ $quick -eq 1 && $gcc_binutils -eq 1 ]]; then
+	linux_bottom+=(--disable-gdb --disable-qemu --disable-newlib-nano)
+	mingw_bottom+=(--disable-gdb --disable-qemu --disable-newlib-nano)
 fi
 
 linux_bottom+=(--tag="$tag")
@@ -884,7 +905,8 @@ build_windows() {
 echo "Repository root: $ROOT"
 echo "Target: $TARGET"
 [[ $quick -eq 1 ]] && echo "Mode: quick (single multilib)"
-[[ $quick -eq 0 ]] && echo "Mode: release (aprofile + rmprofile)"
+[[ $quick -eq 0 && $gcc_binutils -eq 0 ]] && echo "Mode: release (aprofile + rmprofile)"
+[[ $gcc_binutils -eq 1 ]] && echo "Components: Binutils + GCC (+ Newlib); GDB/QEMU/newlib-nano disabled"
 
 if [[ $do_linux -eq 1 ]]; then
 	build_linux

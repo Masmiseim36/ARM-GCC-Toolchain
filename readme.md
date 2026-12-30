@@ -192,10 +192,21 @@ All console output (this script and every invoked tool) is also written to **`bu
 ./build.sh --debug          # pass debug options through to the Arm scripts (implies --no-strip)
 ./build.sh --no-strip       # keep debug info and symbols in the host executables
 ./build.sh --no-package     # no .tar.xz; target libraries are still stripped by build.sh
+./build.sh --gcc-binutils   # Binutils + GCC (+ Newlib); skip GDB / QEMU / newlib-nano
 ./build.sh --help
 ```
 
 An optional final argument selects an Arm build stage (default: `start`).
+
+### `build-gcc-binutils.sh`
+
+Convenience wrapper around `./build.sh --gcc-binutils`. Builds **Binutils** and **GCC** for Linux and/or Windows hosts; still builds **Newlib** (required for `gcc2` / libgcc / libstdc++), but skips GDB, QEMU and newlib-nano. Forwards the usual host / packaging options (`--linux-only`, `--windows-only`, `--quick`, …).
+
+```bash
+./build-gcc-binutils.sh
+./build-gcc-binutils.sh --linux-only
+./build-gcc-binutils.sh --windows-only
+```
 
 ### `ensure-executables.sh`
 
